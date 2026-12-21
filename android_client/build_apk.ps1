@@ -19,7 +19,9 @@ $GenDir = Join-Path $BuildDir "gen"
 $ObjDir = Join-Path $BuildDir "obj"
 $ResFlatDir = Join-Path $BuildDir "res_flat"
 $DexDir = Join-Path $BuildDir "dex"
-$KeyStore = Join-Path $BuildDir "camelcast-debug.jks"
+$KeyDir = Join-Path $env:USERPROFILE ".camelcast"
+if (-not (Test-Path $KeyDir)) { New-Item -ItemType Directory -Force -Path $KeyDir | Out-Null }
+$KeyStore = Join-Path $KeyDir "camelcast-signing.jks"
 $StageApk = Join-Path $BuildDir "CamelCast.apk"
 $OutApk = Join-Path $ProjectDir "CamelCast.apk"
 
@@ -30,6 +32,18 @@ New-Item -ItemType Directory -Force -Path $StageDir, $GenDir, $ObjDir, $ResFlatD
 Copy-Item -Recurse -Force (Join-Path $ProjectDir "res") (Join-Path $StageDir "res")
 Copy-Item -Recurse -Force (Join-Path $ProjectDir "src") (Join-Path $StageDir "src")
 Copy-Item -Force (Join-Path $ProjectDir "AndroidManifest.xml") (Join-Path $StageDir "AndroidManifest.xml")
+
+# Sync versionCode/versionName from version.json if present
+$VersionJsonPath = Join-Path $ProjectDir "version.json"
+if (Test-Path $VersionJsonPath) {
+    $Ver = Get-Content -Raw -Encoding UTF8 $VersionJsonPath | ConvertFrom-Json
+    $ManifestPath = Join-Path $StageDir "AndroidManifest.xml"
+    $Xml = Get-Content -Raw -Encoding UTF8 $ManifestPath
+    $Xml = $Xml -replace 'android:versionCode="\d+"', ('android:versionCode="' + $Ver.version_code + '"')
+    $Xml = $Xml -replace 'android:versionName="[^"]+"', ('android:versionName="' + $Ver.version_name + '"')
+    Set-Content -Path $ManifestPath -Value $Xml -Encoding UTF8
+    Write-Host "[0/6] Synced APK version from version.json: v$($Ver.version_name) (code $($Ver.version_code))"
+}
 
 Write-Host "[1/6] Compiling resources with aapt2..."
 & $Aapt2 compile --dir (Join-Path $StageDir "res") -o (Join-Path $ResFlatDir "res.zip")

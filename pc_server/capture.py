@@ -1,7 +1,9 @@
-"""High-speed screen capture and JPEG encoding thread."""
+"""High-speed screen capture with real mouse cursor overlay and JPEG encoding."""
 
 from __future__ import annotations
 
+import ctypes
+import sys
 import threading
 import time
 from typing import Callable, Optional
@@ -10,12 +12,109 @@ import cv2
 import mss
 import numpy as np
 
-from protocol import clamp_dimensions, pack_video_frame, FRAME_JPEG
+from protocol import FRAME_JPEG, clamp_dimensions, pack_video_frame
 from virtual_display import MonitorInfo, list_monitors, pick_monitor_for_mode
+
+# Enable DPI awareness so Win32 cursor coordinates match mss physical pixels.
+if sys.platform == "win32":
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PROCESS_PER_MONITOR_DPI_AWARE
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+class _POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class _CURSORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_uint),
+        ("flags", ctypes.c_uint),
+        ("hCursor", ctypes.c_void_p),
+        ("ptScreenPos", _POINT),
+    ]
+
+
+# Standard arrow cursor polygon in normalized coordinates (tip at (0, 0)).
+_CURSOR_ARROW_PTS = np.array(
+    [
+        [0, 0],
+        [0, 19],
+        [5, 14],
+        [9, 22],
+        [12, 20],
+        [8, 12],
+        [14, 12],
+    ],
+    dtype=np.float32,
+)
+
+CURSOR_SHOWING = 0x00000001
+
+
+def _get_cursor_pos() -> Optional[tuple[int, int]]:
+    """Return global virtual-desktop cursor coordinates (x, y) if visible on Windows."""
+    if sys.platform != "win32":
+        return None
+    try:
+        ci = _CURSORINFO()
+        ci.cbSize = ctypes.sizeof(_CURSORINFO)
+        if ctypes.windll.user32.GetCursorInfo(ctypes.byref(ci)):
+            if ci.flags & CURSOR_SHOWING:
+                return int(ci.ptScreenPos.x), int(ci.ptScreenPos.y)
+    except Exception:
+        pass
+    try:
+        pt = _POINT()
+        if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+            return int(pt.x), int(pt.y)
+    except Exception:
+        pass
+    return None
+
+
+def _draw_cursor_overlay(
+    frame: np.ndarray,
+    mon: MonitorInfo,
+    out_w: int,
+    out_h: int,
+) -> None:
+    """Draw a crisp high-contrast arrow cursor at the real mouse position on the frame."""
+    pos = _get_cursor_pos()
+    if pos is None:
+        return
+    cx, cy = pos
+    # Check if cursor lies inside the currently captured monitor (works for both mirror & extend!).
+    if not (mon.left <= cx < mon.left + mon.width and mon.top <= cy < mon.top + mon.height):
+        return
+
+    rel_x = (cx - mon.left) * (out_w / float(mon.width))
+    rel_y = (cy - mon.top) * (out_h / float(mon.height))
+
+    # Scale cursor size comfortably to output resolution.
+    scale = max(0.85, min(1.8, out_w / 1280.0))
+    pts = _CURSOR_ARROW_PTS * scale
+    pts[:, 0] += rel_x
+    pts[:, 1] += rel_y
+    poly = np.round(pts).astype(np.int32)
+
+    # Subtle drop shadow
+    shadow = poly.copy()
+    shadow[:, 0] += 1
+    shadow[:, 1] += 2
+    cv2.fillPoly(frame, [shadow], (20, 20, 20), lineType=cv2.LINE_AA)
+
+    # White body + crisp black border so cursor pops on both light and dark backgrounds
+    cv2.fillPoly(frame, [poly], (255, 255, 255), lineType=cv2.LINE_AA)
+    cv2.polylines(frame, [poly], isClosed=True, color=(15, 15, 15), thickness=2, lineType=cv2.LINE_AA)
 
 
 class ScreenCapturer:
-    """Continuously captures the selected monitor and encodes JPEG frames."""
+    """Continuously captures the selected monitor, draws cursor, and encodes JPEG frames."""
 
     def __init__(
         self,
@@ -164,12 +263,14 @@ class ScreenCapturer:
 
                 try:
                     raw = sct.grab(region)
-                    # raw is BGRA; drop alpha channel directly via numpy view.
-                    frame = np.asarray(raw, dtype=np.uint8)[:, :, :3]
+                    # Make a contiguous BGR copy so we can draw the real mouse cursor overlay cleanly.
+                    frame = np.ascontiguousarray(np.asarray(raw, dtype=np.uint8)[:, :, :3])
                     h, w = frame.shape[:2]
                     out_w, out_h = clamp_dimensions(w, h, max_width)
                     if out_w != w or out_h != h:
                         frame = cv2.resize(frame, (out_w, out_h), interpolation=cv2.INTER_AREA)
+
+                    _draw_cursor_overlay(frame, mon, out_w, out_h)
 
                     ok, encoded = cv2.imencode(
                         ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), quality]
@@ -182,7 +283,6 @@ class ScreenCapturer:
                         self._on_frame(packet, out_w, out_h)
                         fps_counter += 1
                 except Exception:
-                    # Monitor topology may have changed (e.g., virtual display toggled).
                     self.refresh_monitors()
                     time.sleep(0.1)
                     continue

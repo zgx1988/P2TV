@@ -160,6 +160,7 @@ def add_firewall_rules() -> tuple[bool, str]:
         ("CamelCast UDP Discovery", "UDP", "19820"),
         ("CamelCast TCP Video", "TCP", "19821"),
         ("CamelCast TCP Audio", "TCP", "19822"),
+        ("CamelCast HTTP Update", "TCP", "19823"),
     ]
     cmds = []
     for name, proto, port in rules:

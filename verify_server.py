@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import socket
 import sys
 import time
+import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "pc_server"))
 
+from capture import _get_cursor_pos
 from protocol import (
     APP_ID,
     AUDIO_HEADER_STRUCT,
     DISCOVER_REQUEST,
     FRAME_JPEG,
     FRAME_STATUS,
+    HTTP_UPDATE_PORT,
     TCP_AUDIO_PORT,
     TCP_VIDEO_PORT,
     UDP_DISCOVERY_PORT,
@@ -119,6 +123,28 @@ def main() -> None:
             asock.close()
 
         vsock.close()
+
+        # 5. Test real cursor position helper
+        cpos = _get_cursor_pos()
+        print(f"[PASS] Cursor position reader: {cpos}")
+
+        # 6. Test HTTP OTA /version and /CamelCast.apk download
+        with urllib.request.urlopen(f"http://127.0.0.1:{HTTP_UPDATE_PORT}/version", timeout=3) as resp:
+            ver_info = json.loads(resp.read().decode("utf-8"))
+        assert ver_info["apk_exists"] is True, f"APK missing: {ver_info}"
+        assert ver_info["version_code"] >= 2, f"Unexpected version_code: {ver_info}"
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{HTTP_UPDATE_PORT}/{ver_info['apk_file']}", timeout=5
+        ) as resp:
+            apk_bytes = resp.read()
+        sha = hashlib.sha256(apk_bytes).hexdigest()
+        assert len(apk_bytes) == ver_info["apk_size"], "APK size mismatch"
+        assert sha == ver_info["apk_sha256"], "APK sha256 mismatch"
+        print(
+            f"[PASS] HTTP OTA update: v{ver_info['version_name']} (code {ver_info['version_code']}), "
+            f"downloaded {len(apk_bytes)} bytes, sha256 OK"
+        )
+
         print("[PASS] All end-to-end protocol checks completed!")
     finally:
         server.stop()

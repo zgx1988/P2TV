@@ -7,6 +7,13 @@
 - **开箱即用 · 自动发现与自动连接**
   - 电脑服务器端启动后，**自动开启等待连接**，无需手动点击“开始投屏”。
   - 安卓客户端和电脑处于同一局域网 / Wi-Fi 时，打开安卓应用即**自动搜索并连接电脑**，连上后自动开始投屏。
+- **局域网自动检测升级（OTA）**
+  - 当前安卓客户端版本：`v1.1`（`version.json` 管理）。
+  - 电脑端内置 HTTP 升级服务（端口 `19823`），安卓端连接时自动比对 `android_client\version.json`；发现新版本后弹窗提示，点击「立即升级」自动下载并拉起安装。
+- **实时真实鼠标指针**
+  - 无论在镜像主屏还是副屏扩展模式下，画面均会实时叠加电脑真实鼠标位置，支持多屏及 DPI 缩放。
+- **手指缩放与拖动查看**
+  - 安卓端支持双指捏合放大/缩小（`1.0×`–`5.0×`）、放大后单指拖动查看细节、双击快速切换 `1.0×`/`2.5×`。
 - **实时画面 + 电脑声音同步传输**
   - 单屏电脑默认投射主屏实时画面，并通过 **WASAPI 回环** 同步传输电脑系统声音（浏览器视频、音乐、游戏声音等）。
 - **副屏扩展模式（把安卓端当作第二块显示器）**
@@ -57,20 +64,24 @@ python pc_server\server_app.py
 ```text
 ├── pc_server/
 │   ├── protocol.py         # 局域网发现与音视频封包协议
-│   ├── capture.py          # 高速屏幕采集与 JPEG 编码
+│   ├── capture.py          # 高速屏幕采集、真实鼠标叠加与 JPEG 编码
 │   ├── audio_capture.py    # Windows WASAPI 回环系统声音采集
+│   ├── update_server.py    # HTTP 版本检测与 APK 自动升级服务 (端口 19823)
 │   ├── virtual_display.py  # 多显示器/虚拟副屏检测与系统助手
-│   ├── server_core.py      # UDP 自动发现 + TCP 画面/控制/音频服务
+│   ├── server_core.py      # UDP 自动发现 + TCP 画面/控制/音频 + HTTP 升级服务
 │   ├── server_app.py       # 电脑端桌面 GUI（支持 --headless）
 │   └── requirements.txt    # Python 依赖清单
 ├── android_client/
+│   ├── version.json        # 安卓端版本号与更新日志（打包脚本自动同步）
 │   ├── AndroidManifest.xml
 │   ├── res/                # 图标与界面资源
 │   ├── src/com/camelcast/client/
 │   │   ├── Protocol.java
 │   │   ├── DiscoveryClient.java
 │   │   ├── CastClient.java
-│   │   ├── VideoView.java
+│   │   ├── ApkFileProvider.java
+│   │   ├── ApkUpdater.java
+│   │   ├── VideoView.java  # 支持双指缩放、拖动与双击放大
 │   │   └── MainActivity.java
 │   ├── build_apk.ps1       # 一键离线打包签名脚本
 │   └── CamelCast.apk       # 已打包签名的安卓安装包
@@ -79,7 +90,10 @@ python pc_server\server_app.py
 └── README.md
 ```
 
-## 重新打包安卓 APK
+## 发布新版本安卓客户端
+1. 修改 `android_client\version.json`，将 `version_code` 加 1，更新 `version_name` 和 `changelog`。
+2. 运行打包脚本（自动同步版本号到 Manifest 并使用固定签名密钥打包）：
 ```powershell
 powershell -ExecutionPolicy Bypass -File "android_client\build_apk.ps1"
 ```
+3. 重启（或保持运行）电脑端，安卓客户端连接后即会自动提示升级并下载最新 APK。

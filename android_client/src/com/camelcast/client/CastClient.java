@@ -23,6 +23,8 @@ public class CastClient {
         void onConnected(Protocol.ServerInfo server);
         void onVideoFrame(Bitmap bitmap, int width, int height);
         void onStatusUpdate(String mode, int monitorCount, boolean audioEnabled, float serverFps);
+        void onApkUpdateInfo(int updatePort, int versionCode, String versionName,
+                             String apkFile, boolean apkExists, String changelog);
         void onDisconnected(String reason);
     }
 
@@ -140,6 +142,17 @@ public class CastClient {
                                 status.optBoolean("audio_enabled", true),
                                 (float) status.optDouble("actual_fps", 0.0)
                         );
+                        JSONObject apk = status.optJSONObject("apk_update");
+                        if (apk != null) {
+                            listener.onApkUpdateInfo(
+                                    apk.optInt("update_port", server.updatePort),
+                                    apk.optInt("version_code", 1),
+                                    apk.optString("version_name", "1.0"),
+                                    apk.optString("apk_file", "CamelCast.apk"),
+                                    apk.optBoolean("apk_exists", false),
+                                    apk.optString("changelog", "")
+                            );
+                        }
                     } catch (Exception ignored) {}
                 }
             }

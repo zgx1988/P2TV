@@ -37,6 +37,8 @@ public class MainActivity extends Activity {
     private Button btnMode;
     private Button btnAudio;
     private Button btnScale;
+    private Button btnZoomReset;
+    private TextView zoomBadge;
 
     private DiscoveryClient discoveryClient;
     private CastClient castClient;
@@ -46,6 +48,12 @@ public class MainActivity extends Activity {
     private String currentMode = "mirror";
     private int monitorCount = 1;
     private boolean userPausedAuto = false;
+
+    private final Runnable hideZoomBadgeRunnable = () -> {
+        if (zoomBadge != null) {
+            zoomBadge.setVisibility(View.GONE);
+        }
+    };
 
     private final Runnable hideControlsRunnable = () -> {
         if (isConnected && controlBar != null) {
@@ -64,15 +72,44 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#0F172A"));
 
-        // Video layer
+        // Video layer (supports pinch-to-zoom, pan, double-tap zoom, single-tap controls)
         videoView = new VideoView(this);
+        videoView.setOnSingleTapListener(this::toggleControls);
+        videoView.setOnZoomChangeListener(zoom -> uiHandler.post(() -> {
+            if (zoomBadge != null) {
+                if (zoom > 1.02f) {
+                    zoomBadge.setText(String.format("%.1f× 缩放", zoom));
+                    zoomBadge.setVisibility(View.VISIBLE);
+                    uiHandler.removeCallbacks(hideZoomBadgeRunnable);
+                    uiHandler.postDelayed(hideZoomBadgeRunnable, 1500);
+                } else {
+                    zoomBadge.setVisibility(View.GONE);
+                }
+            }
+            if (btnZoomReset != null) {
+                btnZoomReset.setText(zoom > 1.02f ? String.format("还原(%.1f×)", zoom) : "还原缩放");
+            }
+        }));
         root.addView(videoView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // Tap anywhere to toggle controls
-        root.setOnClickListener(v -> toggleControls());
+        // Transient zoom indicator badge
+        zoomBadge = new TextView(this);
+        zoomBadge.setTextColor(Color.parseColor("#FDE68A"));
+        zoomBadge.setBackgroundColor(Color.parseColor("#B30F172A"));
+        zoomBadge.setTextSize(14);
+        zoomBadge.setPadding(dp(12), dp(6), dp(12), dp(6));
+        zoomBadge.setVisibility(View.GONE);
+        FrameLayout.LayoutParams badgeParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END
+        );
+        badgeParams.topMargin = dp(16);
+        badgeParams.rightMargin = dp(16);
+        root.addView(zoomBadge, badgeParams);
 
         // Waiting / auto-searching overlay
         waitingOverlay = buildWaitingOverlay();
@@ -103,7 +140,7 @@ public class MainActivity extends Activity {
         layout.setPadding(pad, pad, pad, pad);
 
         TextView brand = new TextView(this);
-        brand.setText("🐪 骆驼投屏");
+        brand.setText("🐪 骆驼投屏 v" + ApkUpdater.getLocalVersionName(this));
         brand.setTextColor(Color.parseColor("#F59E0B"));
         brand.setTextSize(34);
         brand.setTypeface(null, Typeface.BOLD);
@@ -169,6 +206,13 @@ public class MainActivity extends Activity {
         btnScale = makeButton("比例: 适配");
         btnScale.setOnClickListener(v -> toggleScale());
         bar.addView(btnScale, marginLeftParams(8));
+
+        btnZoomReset = makeButton("还原缩放");
+        btnZoomReset.setOnClickListener(v -> {
+            videoView.resetZoom();
+            scheduleHideControls();
+        });
+        bar.addView(btnZoomReset, marginLeftParams(8));
 
         Button btnIp = makeButton("手动IP");
         btnIp.setOnClickListener(v -> showManualIpDialog());
@@ -336,9 +380,27 @@ public class MainActivity extends Activity {
                                 castClient.getServer().name
                                         + " · " + ("extend".equals(mode) ? "副屏扩展" : "镜像主屏")
                                         + " · " + String.format("%.0f", serverFps) + " FPS"
+                                        + " · v" + ApkUpdater.getLocalVersionName(MainActivity.this)
                         );
                     }
                 });
+            }
+
+            @Override
+            public void onApkUpdateInfo(int updatePort, int versionCode, String versionName,
+                                        String apkFile, boolean apkExists, String changelog) {
+                if (castClient == null) return;
+                ApkUpdater.checkAndPrompt(
+                        MainActivity.this,
+                        castClient.getServer().ip,
+                        updatePort,
+                        versionCode,
+                        versionName,
+                        apkFile,
+                        apkExists,
+                        changelog,
+                        false
+                );
             }
 
             @Override
@@ -411,7 +473,7 @@ public class MainActivity extends Activity {
                         userPausedAuto = false;
                         Protocol.ServerInfo manual = new Protocol.ServerInfo(
                                 ip, ip, Protocol.TCP_VIDEO_PORT, Protocol.TCP_AUDIO_PORT,
-                                "mirror", 1920, 1080, true
+                                Protocol.HTTP_UPDATE_PORT, "mirror", 1920, 1080, true
                         );
                         connectToServer(manual);
                     }

@@ -9,12 +9,13 @@ from typing import Any, Tuple
 
 APP_ID = "camel_cast"
 APP_NAME = "骆驼投屏"
-PROTOCOL_VERSION = "1.0"
+PROTOCOL_VERSION = "1.1"
 
 # Network ports
 UDP_DISCOVERY_PORT = 19820
 TCP_VIDEO_PORT = 19821
 TCP_AUDIO_PORT = 19822
+HTTP_UPDATE_PORT = 19823
 
 # Discovery magic
 DISCOVER_REQUEST = b"CAMEL_DISCOVER_V1"
@@ -104,7 +105,6 @@ def get_local_ips() -> list[str]:
     if not ips:
         return ["127.0.0.1"]
 
-    # Prefer private LAN addresses (192.168.x.x / 10.x.x.x / 172.16-31.x.x) over TUN/VPN adapters (e.g. 198.18.x.x).
     ips.sort(key=lambda ip: (0 if _is_rfc1918_lan(ip) else 1, 0 if ip.startswith("192.168.") else 1))
     return ips
 

@@ -16,6 +16,7 @@ from capture import ScreenCapturer
 from protocol import (
     APP_ID,
     DISCOVER_REQUEST,
+    HTTP_UPDATE_PORT,
     PROTOCOL_VERSION,
     TCP_AUDIO_PORT,
     TCP_VIDEO_PORT,
@@ -26,6 +27,7 @@ from protocol import (
     pack_heartbeat_frame,
     pack_status_frame,
 )
+from update_server import UpdateHttpServer, public_apk_info
 from virtual_display import MonitorInfo, detect_virtual_display_drivers
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
@@ -88,6 +90,7 @@ class CamelCastServer:
         self._video_sock: Optional[socket.socket] = None
         self._audio_sock: Optional[socket.socket] = None
         self._udp_sock: Optional[socket.socket] = None
+        self._update_http = UpdateHttpServer(port=HTTP_UPDATE_PORT)
 
         self._capturer = ScreenCapturer(
             on_frame=self._broadcast_video_frame,
@@ -172,6 +175,8 @@ class CamelCastServer:
             "udp_port": UDP_DISCOVERY_PORT,
             "tcp_port": TCP_VIDEO_PORT,
             "audio_port": TCP_AUDIO_PORT,
+            "update_port": HTTP_UPDATE_PORT,
+            "apk_update": public_apk_info(),
             "mode": self._mode,
             "monitor_index": active.index,
             "monitors": [m.to_dict() for m in self._capturer.monitors],
@@ -207,6 +212,7 @@ class CamelCastServer:
 
         self._capturer.start()
         self._audio_capturer.start()
+        self._update_http.start()
 
         threading.Thread(target=self._accept_video_loop, name="VideoAccept", daemon=True).start()
         threading.Thread(target=self._accept_audio_loop, name="AudioAccept", daemon=True).start()
@@ -215,10 +221,13 @@ class CamelCastServer:
         threading.Thread(target=self._status_heartbeat_loop, name="StatusHeartbeat", daemon=True).start()
 
         ips = ", ".join(get_local_ips())
+        apk_info = public_apk_info()
         self._log(f"服务已自动启动，等待安卓端连接... 本机IP: {ips}")
         self._log(
-            f"端口: 发现 UDP {UDP_DISCOVERY_PORT} | 画面 TCP {TCP_VIDEO_PORT} | 音频 TCP {TCP_AUDIO_PORT}"
+            f"端口: 发现 UDP {UDP_DISCOVERY_PORT} | 画面 TCP {TCP_VIDEO_PORT} | 音频 TCP {TCP_AUDIO_PORT} | 升级 HTTP {HTTP_UPDATE_PORT}"
         )
+        if apk_info.get("apk_exists"):
+            self._log(f"安卓安装包已就绪: v{apk_info['version_name']} (code {apk_info['version_code']})，客户端连接后可自动检测升级")
         self._on_state_change(self.get_status_dict())
 
     def stop(self) -> None:
@@ -229,6 +238,7 @@ class CamelCastServer:
 
         self._capturer.stop()
         self._audio_capturer.stop()
+        self._update_http.stop()
 
         for s in (self._video_sock, self._audio_sock, self._udp_sock):
             if s is not None:
@@ -314,6 +324,7 @@ class CamelCastServer:
 
     def _build_beacon_bytes(self) -> bytes:
         active = self._capturer.active_monitor
+        apk_info = public_apk_info()
         payload = {
             "app": APP_ID,
             "version": PROTOCOL_VERSION,
@@ -322,6 +333,9 @@ class CamelCastServer:
             "ips": get_local_ips(),
             "tcp_port": TCP_VIDEO_PORT,
             "audio_port": TCP_AUDIO_PORT,
+            "update_port": HTTP_UPDATE_PORT,
+            "apk_version_code": apk_info["version_code"],
+            "apk_version_name": apk_info["version_name"],
             "mode": self._mode,
             "width": active.width,
             "height": active.height,

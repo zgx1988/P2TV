@@ -361,10 +361,13 @@ class CamelCastApp:
             )
 
         ips = " / ".join(state.get("ips", [state.get("ip", "")]))
+        apk = state.get("apk_update", {}) or {}
+        apk_ver = apk.get("version_name", "1.0")
         self._conn_info_label.configure(
             text=(
-                f"服务器名称: {state.get('name')}   |   局域网IP: {ips}   |   "
-                f"发现端口 UDP:{state.get('udp_port')}  画面 TCP:{state.get('tcp_port')}  音频 TCP:{state.get('audio_port')}"
+                f"服务器: {state.get('name')}  |  局域网IP: {ips}  |  "
+                f"UDP:{state.get('udp_port')}  画面:{state.get('tcp_port')}  "
+                f"音频:{state.get('audio_port')}  升级:{state.get('update_port', 19823)}  |  APK: v{apk_ver}"
             )
         )
 

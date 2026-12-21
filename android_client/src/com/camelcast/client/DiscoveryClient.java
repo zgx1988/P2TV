@@ -104,6 +104,7 @@ public class DiscoveryClient {
                             ip,
                             obj.optInt("tcp_port", Protocol.TCP_VIDEO_PORT),
                             obj.optInt("audio_port", Protocol.TCP_AUDIO_PORT),
+                            obj.optInt("update_port", Protocol.HTTP_UPDATE_PORT),
                             obj.optString("mode", "mirror"),
                             obj.optInt("width", 1920),
                             obj.optInt("height", 1080),
