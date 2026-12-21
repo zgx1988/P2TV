@@ -16,9 +16,11 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 import org.json.JSONObject;
 
 /**
@@ -182,41 +184,53 @@ public class MainActivity extends Activity {
 
     private LinearLayout buildControlBar() {
         LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(Color.parseColor("#D90F172A"));
-        bar.setPadding(dp(16), dp(10), dp(16), dp(10));
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setBackgroundColor(Color.parseColor("#E00F172A"));
+        bar.setPadding(dp(12), dp(8), dp(12), dp(10));
 
         statusText = new TextView(this);
-        statusText.setTextColor(Color.parseColor("#F8FAFC"));
-        statusText.setTextSize(13);
-        statusText.setText("已连接");
+        statusText.setTextColor(Color.parseColor("#E2E8F0"));
+        statusText.setTextSize(12);
+        statusText.setSingleLine(true);
+        statusText.setText("已连接 · v" + ApkUpdater.getLocalVersionName(this));
         LinearLayout.LayoutParams stParams = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stParams.bottomMargin = dp(6);
         bar.addView(statusText, stParams);
+
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER_VERTICAL);
 
         btnMode = makeButton("切换副屏");
         btnMode.setOnClickListener(v -> toggleMode());
-        bar.addView(btnMode, marginLeftParams(8));
+        btnRow.addView(btnMode);
 
         btnAudio = makeButton("声音: 开");
         btnAudio.setOnClickListener(v -> toggleAudio());
-        bar.addView(btnAudio, marginLeftParams(8));
+        btnRow.addView(btnAudio, marginLeftParams(8));
 
         btnScale = makeButton("比例: 适配");
         btnScale.setOnClickListener(v -> toggleScale());
-        bar.addView(btnScale, marginLeftParams(8));
+        btnRow.addView(btnScale, marginLeftParams(8));
 
         btnZoomReset = makeButton("还原缩放");
         btnZoomReset.setOnClickListener(v -> {
             videoView.resetZoom();
             scheduleHideControls();
         });
-        bar.addView(btnZoomReset, marginLeftParams(8));
+        btnRow.addView(btnZoomReset, marginLeftParams(8));
+
+        Button btnCheckUpdate = makeButton("检查更新");
+        btnCheckUpdate.setOnClickListener(v -> checkUpdateManually());
+        btnRow.addView(btnCheckUpdate, marginLeftParams(8));
 
         Button btnIp = makeButton("手动IP");
         btnIp.setOnClickListener(v -> showManualIpDialog());
-        bar.addView(btnIp, marginLeftParams(8));
+        btnRow.addView(btnIp, marginLeftParams(8));
 
         Button btnReconnect = makeButton("重新连接");
         btnReconnect.setOnClickListener(v -> {
@@ -224,7 +238,11 @@ public class MainActivity extends Activity {
             disconnectCurrent();
             startAutoDiscovery();
         });
-        bar.addView(btnReconnect, marginLeftParams(8));
+        btnRow.addView(btnReconnect, marginLeftParams(8));
+
+        scroll.addView(btnRow);
+        bar.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         return bar;
     }
@@ -456,6 +474,66 @@ public class MainActivity extends Activity {
         videoView.setStretchFill(nextFill);
         btnScale.setText(nextFill ? "比例: 铺满" : "比例: 适配");
         scheduleHideControls();
+    }
+
+    private void checkUpdateManually() {
+        if (castClient == null) {
+            Toast.makeText(this, "请先连接电脑服务器", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String ip = castClient.getServer().ip;
+        final int port = castClient.getServer().updatePort;
+        scheduleHideControls();
+        new Thread(() -> {
+            java.net.HttpURLConnection conn = null;
+            try {
+                java.net.URL url = new java.net.URL("http://" + ip + ":" + port + "/version");
+                conn = (java.net.HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(4000);
+                if (conn.getResponseCode() != java.net.HttpURLConnection.HTTP_OK) {
+                    throw new Exception("HTTP " + conn.getResponseCode());
+                }
+                java.io.BufferedReader br = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(conn.getInputStream(), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+
+                JSONObject obj = new JSONObject(sb.toString());
+                int remoteCode = obj.optInt("version_code", 1);
+                String remoteName = obj.optString("version_name", "1.0");
+                int localCode = ApkUpdater.getLocalVersionCode(MainActivity.this);
+                if (remoteCode > localCode) {
+                    ApkUpdater.checkAndPrompt(
+                            MainActivity.this,
+                            ip,
+                            obj.optInt("update_port", port),
+                            remoteCode,
+                            remoteName,
+                            obj.optString("apk_file", "CamelCast.apk"),
+                            obj.optBoolean("apk_exists", false),
+                            obj.optString("changelog", ""),
+                            true
+                    );
+                } else {
+                    uiHandler.post(() -> Toast.makeText(
+                            MainActivity.this,
+                            "当前已是最新版本 v" + ApkUpdater.getLocalVersionName(MainActivity.this),
+                            Toast.LENGTH_SHORT
+                    ).show());
+                }
+            } catch (Exception e) {
+                uiHandler.post(() -> Toast.makeText(
+                        MainActivity.this,
+                        "检查更新失败: " + e.getMessage(),
+                        Toast.LENGTH_SHORT
+                ).show());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }, "CamelCheckUpdate").start();
     }
 
     private void showManualIpDialog() {

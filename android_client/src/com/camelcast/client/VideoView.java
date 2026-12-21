@@ -14,8 +14,9 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 
 /**
- * Low-latency SurfaceView supporting aspect-fit/fill, pinch-to-zoom,
- * single-finger pan when zoomed in, double-tap zoom toggle, and single-tap callback.
+ * Low-latency SurfaceView supporting aspect-fit/fill, smooth pinch-to-zoom,
+ * pointer-tracked single-finger pan when zoomed in, double-tap zoom toggle,
+ * and single-tap callback to show/hide controls.
  */
 public class VideoView extends SurfaceView implements SurfaceHolder.Callback {
     public interface OnSingleTapListener {
@@ -28,6 +29,7 @@ public class VideoView extends SurfaceView implements SurfaceHolder.Callback {
 
     private static final float MIN_ZOOM = 1.0f;
     private static final float MAX_ZOOM = 5.0f;
+    private static final int INVALID_POINTER_ID = -1;
 
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Rect srcRect = new Rect();
@@ -36,14 +38,15 @@ public class VideoView extends SurfaceView implements SurfaceHolder.Callback {
 
     private volatile boolean surfaceReady = false;
     private volatile boolean stretchFill = false;
-    private Bitmap lastBitmap = null;
+    private volatile Bitmap lastBitmap = null;
 
-    private float zoom = 1.0f;
-    private float panX = 0f;
-    private float panY = 0f;
+    private volatile float zoom = 1.0f;
+    private volatile float panX = 0f;
+    private volatile float panY = 0f;
+
+    private int activePointerId = INVALID_POINTER_ID;
     private float lastTouchX = 0f;
     private float lastTouchY = 0f;
-    private boolean isDragging = false;
     private boolean isScaling = false;
 
     private final ScaleGestureDetector scaleDetector;
@@ -55,6 +58,7 @@ public class VideoView extends SurfaceView implements SurfaceHolder.Callback {
         super(context);
         getHolder().addCallback(this);
         setKeepScreenOn(true);
+        setClickable(true);
 
         scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
@@ -66,13 +70,12 @@ public class VideoView extends SurfaceView implements SurfaceHolder.Callback {
             @Override
             public boolean onScale(ScaleGestureDetector detector) {
                 float factor = detector.getScaleFactor();
-                if (Float.isNaN(factor) || Float.isInfinite(factor)) return false;
+                if (Float.isNaN(factor) || Float.isInfinite(factor) || factor <= 0f) return false;
 
                 float oldZoom = zoom;
                 float newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, oldZoom * factor));
                 if (Math.abs(newZoom - oldZoom) < 0.001f) return true;
 
-                // Keep focus point stable while pinching
                 float cx = getWidth() * 0.5f;
                 float cy = getHeight() * 0.5f;
                 float fx = detector.getFocusX() - cx;
@@ -99,8 +102,14 @@ public class VideoView extends SurfaceView implements SurfaceHolder.Callback {
                 isScaling = false;
             }
         });
+        scaleDetector.setQuickScaleEnabled(false);
 
         gestureDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(MotionEvent e) {
+                return true;
+            }
+
             @Override
             public boolean onSingleTapConfirmed(MotionEvent e) {
                 if (singleTapListener != null) {
@@ -184,36 +193,71 @@ public class VideoView extends SurfaceView implements SurfaceHolder.Callback {
 
         int action = event.getActionMasked();
         switch (action) {
-            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_DOWN: {
+                activePointerId = event.getPointerId(0);
                 lastTouchX = event.getX();
                 lastTouchY = event.getY();
-                isDragging = false;
                 break;
-            case MotionEvent.ACTION_POINTER_DOWN:
-                isDragging = false;
+            }
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                // Multi-touch started; avoid stale drag delta
+                int idx = event.getActionIndex();
+                lastTouchX = event.getX(idx);
+                lastTouchY = event.getY(idx);
                 break;
-            case MotionEvent.ACTION_MOVE:
-                if (!isScaling && event.getPointerCount() == 1 && zoom > 1.01f) {
-                    float dx = event.getX() - lastTouchX;
-                    float dy = event.getY() - lastTouchY;
-                    if (Math.abs(dx) > 1f || Math.abs(dy) > 1f) {
-                        isDragging = true;
+            }
+            case MotionEvent.ACTION_MOVE: {
+                if (!isScaling && !scaleDetector.isInProgress() && event.getPointerCount() == 1 && zoom > 1.01f) {
+                    int idx = event.findPointerIndex(activePointerId);
+                    if (idx < 0) idx = 0;
+                    float x = event.getX(idx);
+                    float y = event.getY(idx);
+                    float dx = x - lastTouchX;
+                    float dy = y - lastTouchY;
+                    if (Math.abs(dx) > 0.5f || Math.abs(dy) > 0.5f) {
                         panX += dx;
                         panY += dy;
                         clampPan();
                         redrawLast();
                     }
-                    lastTouchX = event.getX();
-                    lastTouchY = event.getY();
+                    lastTouchX = x;
+                    lastTouchY = y;
                 } else {
-                    lastTouchX = event.getX();
-                    lastTouchY = event.getY();
+                    int idx = event.findPointerIndex(activePointerId);
+                    if (idx >= 0) {
+                        lastTouchX = event.getX(idx);
+                        lastTouchY = event.getY(idx);
+                    }
                 }
                 break;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                isDragging = false;
+            }
+            case MotionEvent.ACTION_POINTER_UP: {
+                int pointerIndex = event.getActionIndex();
+                int pointerId = event.getPointerId(pointerIndex);
+                if (pointerId == activePointerId) {
+                    int newIndex = pointerIndex == 0 ? 1 : 0;
+                    if (newIndex < event.getPointerCount()) {
+                        activePointerId = event.getPointerId(newIndex);
+                        lastTouchX = event.getX(newIndex);
+                        lastTouchY = event.getY(newIndex);
+                    } else {
+                        activePointerId = INVALID_POINTER_ID;
+                    }
+                } else {
+                    int idx = event.findPointerIndex(activePointerId);
+                    if (idx >= 0) {
+                        lastTouchX = event.getX(idx);
+                        lastTouchY = event.getY(idx);
+                    }
+                }
                 break;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                activePointerId = INVALID_POINTER_ID;
+                isScaling = false;
+                break;
+            }
         }
         return true;
     }
@@ -260,10 +304,11 @@ public class VideoView extends SurfaceView implements SurfaceHolder.Callback {
 
                 float cx = vw * 0.5f;
                 float cy = vh * 0.5f;
-                float dw = baseW * zoom;
-                float dh = baseH * zoom;
-                float offsetX = (baseLeft + baseW * 0.5f - cx) * zoom + panX;
-                float offsetY = (baseTop + baseH * 0.5f - cy) * zoom + panY;
+                float z = zoom;
+                float dw = baseW * z;
+                float dh = baseH * z;
+                float offsetX = (baseLeft + baseW * 0.5f - cx) * z + panX;
+                float offsetY = (baseTop + baseH * 0.5f - cy) * z + panY;
 
                 float left = cx + offsetX - dw * 0.5f;
                 float top = cy + offsetY - dh * 0.5f;
