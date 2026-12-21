@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.vscode/
+.idea/
+android_client/build/
+pc_server/config.json
+*.log
+.DS_Store
+Thumbs.db
